@@ -151,7 +151,7 @@ jobs:
       - name: Build, check and test
         run: |
           set -eu
-          sw_vers; uname -m; xcodebuild -version | head -1
+          sw_vers; uname -m; xcodebuild -version
           sha=$(cut -d' ' -f1 src/source.sha256)
           [ "$(shasum -a 256 src/ffmpeg-*.tar.xz | cut -d' ' -f1)" = "$sha" ]
           v=$(jq -r .ffmpeg release.json)
