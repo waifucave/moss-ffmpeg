@@ -1,0 +1,287 @@
+name: build
+
+on:
+  push:
+    branches: ['lane/**']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Make the release: the tag v<ffmpeg>-moss.<n> from release.json and a pre-release with the four archives, SHA256SUMS, the source tarball and its signature, and the scripts (on main only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Before anything is built: release.json is complete; with the release box checked the run is on
+  # main, the sha256 is pinned, and neither the tag nor a release for it exists.
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+      start: ${{ steps.gate.outputs.start }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Release check
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -eu
+          v=$(jq -r .ffmpeg release.json); n=$(jq -r .moss release.json)
+          tag="v$v-moss.$n"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ffmpeg $v, moss build $n, tag $tag"
+          jq -e '(.ffmpeg|test("^[0-9]+(\\.[0-9]+)+$")) and (.moss|type=="number") and (.keyFingerprint|test("^[0-9A-F]{40}$"))' release.json
+          if [ "$RELEASE" = true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "a release is made on main only (this run is on $GITHUB_REF)"; exit 1; }
+            [ -n "$(jq -r .sha256 release.json)" ] || { echo "release.json has no pinned sha256"; exit 1; }
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then echo "tag $tag exists"; exit 1; fi
+            if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "release $tag exists"; exit 1; fi
+            echo "start=dispatch" >> "$GITHUB_OUTPUT"
+          else
+            echo "start=push" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The source tarball and its signature, verified once against the pinned key; every build uses this copy.
+  source:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download, verify the signature, print the SHA-256
+        run: bash scripts/fetch-source.sh src
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source
+          path: |
+            src/ffmpeg-*.tar.xz
+            src/ffmpeg-*.tar.xz.asc
+            src/source.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # The input files, made with the distro's full ffmpeg; never committed.
+  fixtures:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Make the fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg jq
+          ffmpeg -version | head -1
+          bash scripts/fixtures.sh fixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixtures
+          path: fixtures
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    needs: [source, fixtures]
+    name: ${{ matrix.id }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: linux-x64,   runner: ubuntu-24.04 }
+          - { id: linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: src }
+      - uses: actions/download-artifact@v4
+        with: { name: fixtures, path: fixtures }
+      - name: Build, check and test in Alpine (musl), fully static
+        run: |
+          set -eu
+          sha=$(cut -d' ' -f1 src/source.sha256)
+          [ "$(sha256sum src/ffmpeg-*.tar.xz | cut -d' ' -f1)" = "$sha" ]
+          docker run --rm -v "$PWD:/w" -w /w alpine:3.21 sh scripts/ci-linux.sh "${{ matrix.id }}"
+      - name: Archive shape
+        run: |
+          set -eu
+          node scripts/archive-shape.mjs "${{ matrix.id }}" "out/ffmpeg-${{ matrix.id }}.tar.gz"
+      - name: Sizes
+        run: |
+          ls -l "out/test-${{ matrix.id }}" "out/ffmpeg-${{ matrix.id }}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.id }}
+          path: out/ffmpeg-${{ matrix.id }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  darwin:
+    needs: [source, fixtures]
+    name: darwin-arm64
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: src }
+      - uses: actions/download-artifact@v4
+        with: { name: fixtures, path: fixtures }
+      - name: Build, check and test
+        run: |
+          set -eu
+          sw_vers; uname -m; xcodebuild -version | head -1
+          sha=$(cut -d' ' -f1 src/source.sha256)
+          [ "$(shasum -a 256 src/ffmpeg-*.tar.xz | cut -d' ' -f1)" = "$sha" ]
+          v=$(jq -r .ffmpeg release.json)
+          bash scripts/build.sh darwin-arm64 "src/ffmpeg-$v.tar.xz" out
+          mkdir -p out/test-darwin-arm64
+          tar -xzf out/ffmpeg-darwin-arm64.tar.gz -C out/test-darwin-arm64
+          bash scripts/linkcheck.sh darwin-arm64 out/test-darwin-arm64
+          bash scripts/rows.sh out/test-darwin-arm64 fixtures out/rows-darwin-arm64
+      - name: Archive shape and sizes
+        run: |
+          set -eu
+          node scripts/archive-shape.mjs darwin-arm64 out/ffmpeg-darwin-arm64.tar.gz
+          ls -l out/test-darwin-arm64 out/ffmpeg-darwin-arm64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-darwin-arm64
+          path: out/ffmpeg-darwin-arm64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # win32-x64: cross-built with mingw-w64 on Linux; the rows run the .exe on windows-latest below.
+  win32-build:
+    needs: [source, fixtures]
+    name: win32-x64 (cross-build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: src }
+      - name: Build
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64 libz-mingw-w64-dev nasm xz-utils jq
+          sha=$(cut -d' ' -f1 src/source.sha256)
+          [ "$(sha256sum src/ffmpeg-*.tar.xz | cut -d' ' -f1)" = "$sha" ]
+          v=$(jq -r .ffmpeg release.json)
+          bash scripts/build.sh win32-x64 "src/ffmpeg-$v.tar.xz" out
+          mkdir -p out/test-win32-x64
+          tar -xzf out/ffmpeg-win32-x64.tar.gz -C out/test-win32-x64
+          bash scripts/linkcheck.sh win32-x64 out/test-win32-x64
+          node scripts/archive-shape.mjs win32-x64 out/ffmpeg-win32-x64.tar.gz
+          ls -l out/test-win32-x64 out/ffmpeg-win32-x64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-win32-x64
+          path: out/ffmpeg-win32-x64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  win32-test:
+    needs: [win32-build, fixtures]
+    name: win32-x64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: { name: archive-win32-x64, path: arch }
+      - uses: actions/download-artifact@v4
+        with: { name: fixtures, path: fixtures }
+      - name: Run the .exe from the archive
+        run: |
+          set -eu
+          jq --version
+          mkdir -p test
+          tar -xzf arch/ffmpeg-win32-x64.tar.gz -C test
+          ls -l test
+          bash scripts/rows.sh test fixtures rows .exe
+
+  # Every run: the archives as the release job reads them, with their SHA-256.
+  archives:
+    needs: [source, linux, darwin, win32-build, win32-test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: The four archives
+        run: |
+          set -eu
+          cd dist
+          ls -l
+          [ "$(ls | wc -l)" = 4 ]
+          sha256sum ffmpeg-darwin-arm64.tar.gz ffmpeg-linux-arm64.tar.gz ffmpeg-linux-x64.tar.gz ffmpeg-win32-x64.tar.gz | tee SHA256SUMS
+
+  release:
+    needs: [check, archives]
+    if: needs.check.outputs.start == 'dispatch'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: moss-ffmpeg-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: src }
+      - name: Create the pre-release
+        run: |
+          set -eu
+          v=$(jq -r .ffmpeg release.json)
+          git archive --format=tar.gz --prefix=moss-ffmpeg-scripts/ -o dist/moss-ffmpeg-scripts.tar.gz HEAD
+          cp "src/ffmpeg-$v.tar.xz" "src/ffmpeg-$v.tar.xz.asc" dist/
+          (cd dist && sha256sum ffmpeg-darwin-arm64.tar.gz ffmpeg-linux-arm64.tar.gz ffmpeg-linux-x64.tar.gz ffmpeg-win32-x64.tar.gz > SHA256SUMS)
+          ls -l dist
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "$TAG" \
+            --notes "Remux-only FFmpeg $v (LGPL-2.1-or-later) for MOSS. Source: ffmpeg-$v.tar.xz and its signature are attached. See README.md." \
+            dist/ffmpeg-darwin-arm64.tar.gz dist/ffmpeg-linux-arm64.tar.gz dist/ffmpeg-linux-x64.tar.gz dist/ffmpeg-win32-x64.tar.gz \
+            dist/SHA256SUMS "dist/ffmpeg-$v.tar.xz" "dist/ffmpeg-$v.tar.xz.asc" dist/moss-ffmpeg-scripts.tar.gz

@@ -1,0 +1,13 @@
+# The one configure flags file, used by every platform (scripts/build.sh adds only the
+# toolchain flags a platform needs: static linking, the cross prefix, the macOS target).
+# Remux-only: no encoders, no decoders, no filters, no network. LGPL-2.1-or-later.
+--disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug
+--enable-small --disable-ffplay --enable-ffmpeg --enable-ffprobe --disable-avdevice
+--enable-zlib --enable-static --disable-shared
+--enable-protocol=file,pipe
+# ffmetadata is the addition for yt-dlp's chapter/metadata embedding (-map_metadata from a ;FFMETADATA1 file)
+--enable-demuxer=mov,matroska,mpegts,aac,mp3,ogg,flac,wav,flv,concat,ffmetadata
+--enable-muxer=mp4,ipod,mov,matroska,webm,mpegts,adts,mp3,ogg,opus,flac,wav
+--enable-parser=h264,hevc,av1,vp8,vp9,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3
+# setts is the addition for yt-dlp's timestamp fixup (-c copy -bsf setts=ts=TS-STARTPTS)
+--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,vp9_superframe,vp9_superframe_split,av1_frame_merge,setts
