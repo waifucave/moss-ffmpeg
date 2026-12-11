@@ -1,5 +1,5 @@
 // Checks the shape MOSS's archive reader accepts: no link entries, at most 32 path levels, and the
-// five expected files, the two programs with mode 0755.
+// six expected files, the two programs with mode 0755.
 // Usage: node scripts/archive-shape.mjs <platform> <archive.tar.gz>
 // Prints "links: N" and "deepest path: D" for the archive listing; exits 1 on any problem.
 import { execFileSync } from 'node:child_process';
@@ -18,7 +18,7 @@ console.log(`archive entries: ${names.join(', ')}`);
 console.log(`links: ${links}`);
 console.log(`deepest path: ${deepest}`);
 
-const want = [`ffmpeg${exe}`, `ffprobe${exe}`, 'LICENSE.LGPL-2.1', 'CONFIGURE.txt', 'SOURCE.txt'].sort();
+const want = [`ffmpeg${exe}`, `ffprobe${exe}`, 'LICENSE.LGPL-2.1', 'THIRD-PARTY.txt', 'CONFIGURE.txt', 'SOURCE.txt'].sort();
 const got = [...names].sort();
 let bad = false;
 if (JSON.stringify(want) !== JSON.stringify(got)) { console.error(`archive files differ: expected ${want}, got ${got}`); bad = true; }

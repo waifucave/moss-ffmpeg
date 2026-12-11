@@ -2,7 +2,7 @@
 # Usage: build.sh <platform> <source tarball> <outdir>
 # platform: darwin-arm64 | linux-x64 | linux-arm64 | win32-x64
 # Configures with flags/configure-flags.txt plus the platform's toolchain flags, builds ffmpeg and
-# ffprobe, and writes <outdir>/ffmpeg-<platform>.tar.gz (flat: the two programs and three text files).
+# ffprobe, and writes <outdir>/ffmpeg-<platform>.tar.gz (flat: the two programs and four text files).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -51,7 +51,8 @@ The exact source tarball (and its signature, ffmpeg-$version.tar.xz.asc) is atta
 release of https://github.com/waifucave/moss-ffmpeg as this archive, together with the build scripts.
 FFmpeg is licensed under the LGPL version 2.1 or later (see LICENSE.LGPL-2.1).
 EOT
-files=("ffmpeg$exe" "ffprobe$exe" LICENSE.LGPL-2.1 CONFIGURE.txt SOURCE.txt)
+bash "$root/scripts/third-party.sh" "$platform" > "$stage/THIRD-PARTY.txt"
+files=("ffmpeg$exe" "ffprobe$exe" LICENSE.LGPL-2.1 THIRD-PARTY.txt CONFIGURE.txt SOURCE.txt)
 COPYFILE_DISABLE=1 tar -czf "$out/ffmpeg-$platform.tar.gz" -C "$stage" "${files[@]}"
 echo "== sizes"
 ls -l "$stage" "$out/ffmpeg-$platform.tar.gz"

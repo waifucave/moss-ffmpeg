@@ -18,6 +18,7 @@ signature-checked FFmpeg source tarball.
 | `ffmpeg-win32-x64.tar.gz` | mingw-w64 cross-build on Linux, run on windows-latest | static `.exe`, Windows system DLLs only |
 
 Each archive is flat and holds `ffmpeg[.exe]`, `ffprobe[.exe]` (mode 0755), `LICENSE.LGPL-2.1`,
+`THIRD-PARTY.txt` (the notices and licences of what the programs link statically besides FFmpeg: musl, zlib and libgcc on Linux; the mingw-w64 runtime, zlib and libgcc on Windows; nothing beyond the system on macOS),
 `CONFIGURE.txt` (FFmpeg version and the exact configure line) and `SOURCE.txt` (source link and SHA-256).
 
 ## What it is configured with
@@ -42,14 +43,14 @@ conversion to `mov_text`, thumbnail conversion and the `setpts` re-encode fallba
 
 ## Checks on every run
 
-Each platform runs the built archive's programs against small input files made on the runner with the
+On every run, each of the four platforms (the Linux ones inside Alpine, macOS natively, Windows as the `.exe` on windows-latest) runs the built archive's programs against small input files made on the runner with the
 distribution's full ffmpeg (never committed). Every row prints `<row>: true|false` and the job fails on any
 false: merge h264 mp4 + aac m4a into mp4; vp9 + opus into mkv and webm; mpegts (h264+aac) into mp4 with
-`aac_adtstoasc`; `setts` timestamps; the concat demuxer; `ffprobe -of json` streams and duration of each
+`aac_adtstoasc`; `setts` timestamps; a `;FFMETADATA1` chapter file applied with `-map_metadata`/`-map_chapters` (pins the ffmetadata demuxer); the concat demuxer; `ffprobe -of json` streams and duration of each
 output; `-version` and a configure line without gpl/nonfree/version3; an `https://` input is refused. The
 source tarball's signature is verified against FFmpeg's release key, pinned by full fingerprint in
 `release.json`, and its SHA-256 is printed and compared with the pin there. Binary and archive sizes are
-printed, and the archive shape (no links, shallow paths, the five files) is checked.
+printed, and the archive shape (no links, shallow paths, the six files) is checked.
 
 ## Rebuilding
 

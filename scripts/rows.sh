@@ -38,6 +38,11 @@ printf "ffconcat version 1.0\nfile 'a_aac.m4a'\nfile 'a_aac.m4a'\n" > concat.txt
 run "$FF" -hide_banner -y -f concat -safe 0 -i concat.txt -map 0 $CP -c copy "file:concat.m4a"
 row "concat demuxer joins two m4a files with -c copy" "$("$FP" -v error -show_format -of json "file:concat.m4a" 2>/dev/null | jq -e '(.format.duration|tonumber)>3.5' >/dev/null 2>&1 && echo true || echo false)"
 
+# yt-dlp's chapter embedding: a ;FFMETADATA1 file as an input, -map_metadata and -map_chapters
+printf ';FFMETADATA1\ntitle=moss test\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=First\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Second\n' > meta.txt
+run "$FF" -hide_banner -y -i "file:v_h264.mp4" -i "file:meta.txt" -map 0 -dn -ignore_unknown -c copy -map_metadata 1 -map_chapters 1 "file:chapters.mp4"
+row "ffmetadata: a ;FFMETADATA1 file with a chapter is applied with -map_metadata/-map_chapters and ffprobe shows the chapter" "$("$FP" -v error -show_chapters -show_format -of json "file:chapters.mp4" 2>/dev/null | jq -e '(.chapters|length)==2 and .chapters[0].tags.title=="First" and .chapters[1].tags.title=="Second" and .format.tags.title=="moss test"' >/dev/null 2>&1 && echo true || echo false)"
+
 # every output read by ffprobe -of json: streams and duration
 allok=true
 for f in merge.mp4 merge.mkv merge.webm fromts.mp4 setts.mp4; do
