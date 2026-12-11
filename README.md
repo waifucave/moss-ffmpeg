@@ -3,7 +3,7 @@
 A small, remux-only build of [FFmpeg](https://ffmpeg.org) (`ffmpeg` and `ffprobe`) for MOSS. MOSS's web
 plugin downloads one archive for the platform and hands the folder to yt-dlp as `--ffmpeg-location`, so
 yt-dlp can merge separate video and audio streams, fix up HLS `.ts` streams into mp4, and probe files.
-Nothing is encoded or decoded and nothing touches the network.
+Nothing is encoded, only the AAC stream header is read by the decoder, and nothing touches the network.
 
 Everything is built and tested on GitHub Actions (`.github/workflows/build.yml`) from the official,
 signature-checked FFmpeg source tarball.
@@ -26,12 +26,13 @@ One file, [`flags/configure-flags.txt`](flags/configure-flags.txt), is used by e
 script adds only the toolchain flags a platform needs (static linking, the mingw cross prefix, the macOS
 deployment target). In short: `--disable-everything --disable-autodetect --disable-network`, zlib, the
 `file` and `pipe` protocols, the demuxers, muxers, parsers and bitstream filters listed in that file. There
-are no encoders, decoders or filters. `--enable-gpl`, `--enable-nonfree` and `--enable-version3` are never
+are no encoders or filters, and the only decoder is `aac`. `--enable-gpl`, `--enable-nonfree` and `--enable-version3` are never
 used, so the build stays LGPL-2.1-or-later.
 
-Two additions to the base list come from reading yt-dlp 2026.12.06's `yt_dlp/postprocessor/ffmpeg.py`:
+Three additions to the base list come from reading yt-dlp 2026.12.06's `yt_dlp/postprocessor/ffmpeg.py`:
 
 - `setts` bitstream filter: the timestamp fixup runs `-c copy -bsf setts=ts=TS-STARTPTS` (and checks `-bsfs` for it).
+- `aac` decoder: HLS segments carry ADTS aac in mpegts, whose sample rate and channel count ffmpeg only learns by opening the decoder while probing; without it the `-f mp4 -bsf:a aac_adtstoasc` fixup fails with "sample rate not set". It is only used for stream parameters; nothing is re-encoded (there are no encoders).
 - `ffmetadata` demuxer: chapters and metadata are written to a `;FFMETADATA1` file that is read as an input (`-map_metadata`).
 
 The other paths (merger, m3u8 fixup with `-f mp4 -bsf:a aac_adtstoasc`, remuxer, duration, stretched, m4a

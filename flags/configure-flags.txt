@@ -5,6 +5,9 @@
 --enable-small --disable-ffplay --enable-ffmpeg --enable-ffprobe --disable-avdevice
 --enable-zlib --enable-static --disable-shared
 --enable-protocol=file,pipe
+# aac decoder is the addition for HLS: ADTS aac in mpegts carries no sample rate or channel count outside the stream
+# header, and ffmpeg's stream probing only reads them by opening the decoder (without it, the mp4 header write fails)
+--enable-decoder=aac
 # ffmetadata is the addition for yt-dlp's chapter/metadata embedding (-map_metadata from a ;FFMETADATA1 file)
 --enable-demuxer=mov,matroska,mpegts,aac,mp3,ogg,flac,wav,flv,concat,ffmetadata
 --enable-muxer=mp4,ipod,mov,matroska,webm,mpegts,adts,mp3,ogg,opus,flac,wav
